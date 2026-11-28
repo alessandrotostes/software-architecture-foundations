@@ -2,6 +2,8 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
+<!-- No outbound network: even if something gets injected, it cannot load from or send to another host. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Painel de tasks</title>
 <style>
@@ -105,6 +107,14 @@ function ago(iso) {
 }
 const hoursSince = (iso) => (Date.now() - new Date(iso).getTime()) / 3600000;
 
+// Only http and https become links: javascript: and data: in url or pr_url would run code on click.
+function safeUrl(u) {
+  try {
+    const p = new URL(String(u || ''));
+    return p.protocol === 'http:' || p.protocol === 'https:' ? p.href : '';
+  } catch { return ''; }
+}
+
 function adoLink(d, t) {
   if (t.url) return t.url;
   if (d.ado_url) return `${d.ado_url.replace(/\/$/, '')}/_workitems/edit/${encodeURIComponent(t.id)}`;
@@ -112,12 +122,12 @@ function adoLink(d, t) {
 }
 
 function row(d, t, child) {
-  const link = adoLink(d, t);
-  const title = link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${esc(t.titulo || '(sem título)')}</a>` : esc(t.titulo || '(sem título)');
+  const link = safeUrl(adoLink(d, t));
+  const title = link ? `<a href="${esc(safeUrl(link))}" target="_blank" rel="noopener">${esc(t.titulo || '(sem título)')}</a>` : esc(t.titulo || '(sem título)');
   const pct = t.ca_total ? Math.round((t.ca_ok / t.ca_total) * 100) : 0;
   const crit = t.ca_total ? `${t.ca_ok} de ${t.ca_total}<div class="bar"><i style="width:${pct}%"></i></div>` : '<span class="sub">sem critérios</span>';
   const ci = t.ci && t.ci !== 'sem-pr' ? `<span class="ci-${esc(t.ci)}">${esc(t.ci)}</span>` : '<span class="sub">sem PR</span>';
-  const pr = t.pr ? (t.pr_url ? ` · <a href="${esc(t.pr_url)}" target="_blank" rel="noopener">PR ${esc(t.pr)}</a>` : ` · PR ${esc(t.pr)}`) : '';
+  const pr = t.pr ? (safeUrl(t.pr_url) ? ` · <a href="${esc(safeUrl(t.pr_url))}" target="_blank" rel="noopener">PR ${esc(t.pr)}</a>` : ` · PR ${esc(t.pr)}`) : '';
   const pend = [...(t.pendencias || [])];
   if (t.spec_aprovada !== true && ['spec', 'nova'].includes(t.fase)) pend.unshift(t.fase === 'spec' ? 'aprovar-spec' : 'sem-spec');
   const chips = pend.length ? `<div class="chips">${pend.map((p) => `<span class="chip ${ME.has(p) || p === 'aprovar-spec' ? 'me' : BAD.test(p) ? 'bad' : ''}">${esc(p)}</span>`).join('')}</div>` : '<span class="sub">—</span>';

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.3.0 — 2026-11-28
+
+### Segurança
+- **XSS no painel (SEC-01):** um título de task com `$'` e `` $` `` abria um bloco `<script>` novo no `dashboard.html`. A troca do template usa função, links só aceitam `http` e `https` e o painel tem Content-Security-Policy sem rede para fora.
+- **Servidor do painel (SEC-02):** confere o cabeçalho `Host` (DNS rebinding), aceita só GET e HEAD e entrega só `dashboard.html` e `index.json`. Specs, logs dos agentes, `config.json` e pastas vizinhas não saem mais por ele, e uma URL malformada não derruba o processo.
+- **Entradas não confiáveis (SEC-03):** `kit/regras.md` ganha a seção 0.1: texto de work items, PRs e documentos é dado, nunca ordem. O `/dispatch` libera só comandos exatos (sem `node *`, `npx *`, `npm *`) e, por padrão, o agente headless para no gate e a pessoa faz o push (`push_automatico: false`).
+- **Worktrees (SEC-04):** id com caminho, branch ou base começando por `-` ou inválida para o git, `arquivos_locais` fora do repositório (inclusive outro disco no Windows) e links simbólicos são recusados.
+- **Trava de push (SEC-05):** reconhece `git.exe`, `"git"`, `/usr/bin/git`, `git --no-pager` e outras opções globais, olha o repositório de cada trecho de comandos encadeados e bloqueia quando não consegue conferir (fail-closed). Um agente headless não consegue mais gravar `spec_aprovada: true`.
+- **Permissões (SEC-06):** `.work-state/`, worktrees e cópias de `.env` são criados só para o dono em Linux e macOS.
+- **Caminhos com link ou nome curto:** quando o projeto era acessado por um link simbólico, uma junction ou um nome curto do Windows, os eventos perdiam o repositório e um agente headless conseguia gravar `spec_aprovada: true`. Os caminhos agora são comparados na forma canônica.
+
+### Adicionado
+- `SECURITY.md`, `.gitignore` e CI no GitHub Actions (`node --test` em Linux, macOS e Windows, Node 22 e 24).
+- `CLAUDE.md` com as regras do projeto: comentários de código sempre em inglês, cobrados por `test/convencoes.test.mjs`.
+- Testes de segurança em `test/seguranca.test.mjs`.
+
+### Alterado
+- Todos os comentários de código, inclusive os dos exemplos em `kit/formato.md`, foram traduzidos para o inglês.
+
 ## 2.2.1 — 2026-11-28
 
 ### Adicionado

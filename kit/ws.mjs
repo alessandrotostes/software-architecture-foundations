@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// ws.mjs — utilitário do ecossistema de skills (estado em .work-state/, por repositório ou por projeto).
-// Sem dependências. Uso: node <plugin>/kit/ws.mjs <comando> [args]
+// ws.mjs — utility for the skills ecosystem (state in .work-state/, per repository or per project).
+// No dependencies. Usage: node <plugin>/kit/ws.mjs <command> [args]
 //
-// Comandos:
-//   init                     cria .work-state/ no repositório atual (excluído do git) ou na pasta do projeto
-//   dir                      imprime o caminho absoluto do .work-state/ (resolve projeto e worktrees)
-//   event k=v [k=v ...]      grava uma linha em events.log e regera o painel
-//   render                   regera index.json e dashboard.html a partir de tasks/*.md
-//   serve [porta]            servidor local (127.0.0.1) para o painel em tempo real
-//   context-status           lista as fontes de contexto e diz se o context-summary.md está velho
-//   hook                     entrada de hook (Stop, SubagentStop, PostToolUse, PostToolUseFailure): lê JSON do stdin
-//   guard                    hook PreToolUse: bloqueia git push se o gate da task não passou
-//   worktree add|remove <id> worktrees da task em .worktrees/<id>/ (dentro da pasta, para o dispatch)
+// Commands:
+//   init                     creates .work-state/ in the current repository (excluded from git) or in the project folder
+//   dir                      prints the absolute path of .work-state/ (resolves projects and worktrees)
+//   event k=v [k=v ...]      appends a line to events.log and regenerates the dashboard
+//   render                   regenerates index.json and dashboard.html from tasks/*.md
+//   serve [port]             local server (127.0.0.1) for the live dashboard
+//   context-status           lists the context sources and tells whether context-summary.md is stale
+//   hook                     hook entry point (Stop, SubagentStop, PostToolUse, PostToolUseFailure): reads JSON from stdin
+//   guard                    PreToolUse hook: blocks git push when the task gate has not passed, and spec self-approval
+//   worktree add|remove <id> task worktrees in .worktrees/<id>/ (inside the folder, for dispatch)
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,9 +22,9 @@ import { fileURLToPath } from 'node:url';
 
 const KIT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DIRNAME = '.work-state';
-const WT_DIR = '.worktrees'; // worktrees do dispatch: dentro da pasta, visíveis num sandbox que só expõe a pasta
+const WT_DIR = '.worktrees'; // dispatch worktrees: inside the folder, so a sandbox that only exposes the folder can see them
 
-// ---------- git / caminhos ----------
+// ---------- git / paths ----------
 
 function git(args, cwd) {
   try {
@@ -34,19 +34,35 @@ function git(args, cwd) {
   }
 }
 
-// Raiz do repositório principal, mesmo quando chamado de dentro de um worktree.
+// One spelling per folder: resolves symlinks (macOS /var -> /private/var) and Windows 8.3 short names,
+// so that paths from git, from the session and from tool calls compare equal. A file that does not
+// exist yet is resolved through its nearest existing parent.
+function canonical(p) {
+  const abs = path.resolve(p);
+  try { return fs.realpathSync.native(abs); } catch {}
+  const parent = path.dirname(abs);
+  return parent === abs ? abs : path.join(canonical(parent), path.basename(abs));
+}
+
+// Is `file` a task file of this state folder? Case-insensitive, for Windows and macOS.
+function isTaskFile(stateDir, file) {
+  const tasksDir = canonical(path.join(stateDir, 'tasks')) + path.sep;
+  return file.endsWith('.md') && canonical(file).toLowerCase().startsWith(tasksDir.toLowerCase());
+}
+
+// Root of the main repository, even when called from inside a worktree.
 function mainRepoRoot(cwd) {
   const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir'], cwd);
   if (!common) return '';
   return path.basename(common) === '.git' ? path.dirname(common) : common;
 }
 
-// Dois modos de estado:
-//   repositório: <raiz do repositório principal>/.work-state/
-//   projeto:     <pasta do projeto>/.work-state/, quando a pasta não é um repositório git mas contém
-//                repositórios (ex.: backend/, frontend/ e um repositório de contexto)
-// O estado é achado subindo a partir do cwd, como o git acha o .git; um worktree fora da pasta do
-// projeto sobe a partir do repositório principal dele.
+// Two state modes:
+//   repository: <main repository root>/.work-state/
+//   project:    <project folder>/.work-state/, when the folder is not a git repository but contains
+//               repositories (e.g. backend/, frontend/ and a context repository)
+// The state is found by walking up from the cwd, the way git finds .git; a worktree outside the project
+// folder walks up from its main repository.
 
 function findUp(start) {
   let dir = path.resolve(start);
@@ -58,7 +74,7 @@ function findUp(start) {
   }
 }
 
-// Só um .work-state que já existe (hooks, event, render): barato, nunca varre pastas.
+// Only an existing .work-state (hooks, event, render): cheap, never scans folders.
 function findStateDir(cwd = process.cwd()) {
   if (process.env.WORK_STATE_DIR) {
     const d = path.resolve(process.env.WORK_STATE_DIR);
@@ -70,7 +86,7 @@ function findStateDir(cwd = process.cwd()) {
   return root ? findUp(root) : '';
 }
 
-// Onde o estado está ou estaria (dir, antes do init).
+// Where the state is or would be (dir, before init).
 function resolveStateDir(cwd = process.cwd()) {
   if (process.env.WORK_STATE_DIR) return path.resolve(process.env.WORK_STATE_DIR);
   const found = findStateDir(cwd);
@@ -91,11 +107,11 @@ function isRepoDir(dir) {
   let st;
   try { st = fs.statSync(g); } catch { return false; }
   if (st.isDirectory()) return true;
-  // .git em arquivo: submódulo entra; worktree (gitdir: .../worktrees/<nome>) fica de fora
+  // .git as a file: submodules count; worktrees (gitdir: .../worktrees/<name>) do not
   try { return !/[\\/]worktrees[\\/]/.test(fs.readFileSync(g, 'utf8')); } catch { return false; }
 }
 
-// Repositórios dentro da pasta do projeto, até 3 níveis (inclui repositório dentro de repositório).
+// Repositories inside the project folder, up to 3 levels deep (including nested repositories).
 function findRepos(root, depth = 3, out = []) {
   let entries;
   try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return out; }
@@ -117,42 +133,74 @@ function defaultBranch(repo) {
   return '';
 }
 
-// https://usuario:token@host/x.git -> https://host/x.git (credencial não vai para o config.json)
+// https://user:token@host/x.git -> https://host/x.git (credentials never reach config.json)
 function sanitizeRemote(url) {
   return (url || '').replace(/^([a-z][\w+.-]*:\/\/)[^@\/]+@/i, '$1');
 }
 
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
-// `cd backend && npm test`, `git -C frontend push`: o repositório do comando não é o cwd da sessão.
-function commandCwd(cmd, cwd) {
-  const arg = (s) => s.replace(/^(["'])(.*)\1$/, '$2').replace(/^~(?=$|[\\/])/, os.homedir());
-  const gitC = (s, base) => {
-    const gc = s.match(/\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)/);
-    return gc ? path.resolve(base, arg(gc[1])) : base;
-  };
-  let dir = cwd;
-  let rest = cmd;
-  let m;
-  const cd = /^\s*(?:cd|pushd|Set-Location)\s+("[^"]+"|'[^']+'|[^\s;&|]+)\s*(?:&&|;)/i;
-  while ((m = rest.match(cd))) {
-    dir = path.resolve(dir, arg(m[1]));
-    rest = rest.slice(m[0].length);
+// Segments of a compound command: splits on &&, ||, ;, |, & and newlines outside quotes.
+function splitSegments(cmd) {
+  const out = [];
+  let cur = '';
+  let q = '';
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (q) { if (c === q) q = ''; cur += c; continue; }
+    if (c === '"' || c === "'") { q = c; cur += c; continue; }
+    if (c === ';' || c === '\n' || c === '&' || c === '|') {
+      if ((c === '&' || c === '|') && cmd[i + 1] === c) i++;
+      out.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += c;
   }
-  const full = gitC(rest, dir);
-  if (isDir(full)) return full;
-  // Depois de um comando que deu certo, o Claude Code já aplicou o cd ao cwd que manda ao hook:
-  // aí só o git -C conta, a partir desse cwd.
-  const after = gitC(rest, cwd);
-  return isDir(after) ? after : cwd;
+  out.push(cur);
+  return out.map((s) => s.trim()).filter(Boolean);
 }
 
-// Modo projeto: caminho do repositório (relativo à pasta do projeto) onde o comando rodou.
+const unquote = (s) => s.replace(/^(["'])(.*)\1$/, '$2').replace(/^~(?=$|[\\/])/, os.homedir());
+const CD_SEG = /^(?:cd|pushd|Set-Location)\s+("[^"]+"|'[^']+'|\S+)$/i;
+
+// Folder each segment runs in: `cd fe && git status && cd ../be && git push` -> the push runs in be.
+function segmentDirs(cmd, cwd) {
+  const gitC = (s, base) => {
+    const gc = s.match(/\bgit(?:\.exe)?["']?\s+(?:\S+\s+)*?-C\s*("[^"]+"|'[^']+'|[^\s;&|]+)/i);
+    return gc ? path.resolve(base, unquote(gc[1])) : base;
+  };
+  let dir = cwd;
+  const out = [];
+  for (const seg of splitSegments(cmd)) {
+    const m = seg.match(CD_SEG);
+    if (m) {
+      const next = path.resolve(dir, unquote(m[1]));
+      // if the folder does not exist from here, Claude Code has probably already applied the cd to the cwd
+      if (isDir(next)) dir = next;
+      out.push({ seg, dir });
+      continue;
+    }
+    const alvo = gitC(seg, dir);
+    out.push({ seg, dir: isDir(alvo) ? alvo : isDir(gitC(seg, cwd)) ? gitC(seg, cwd) : dir });
+  }
+  return out;
+}
+
+// Folder of the first segment matching `re` (the command behind the event); otherwise, of the last segment.
+function commandCwd(cmd, cwd, re) {
+  const dirs = segmentDirs(cmd, cwd);
+  const hit = re && dirs.find((d) => re.test(d.seg));
+  if (hit) return hit.dir;
+  return dirs.length ? dirs[dirs.length - 1].dir : cwd;
+}
+
+// Project mode: path of the repository (relative to the project folder) where the command ran.
 function repoOf(stateDir, cwd) {
   if (readConfig(stateDir).modo !== 'projeto') return '';
   const root = mainRepoRoot(cwd);
   if (!root) return '';
-  const rel = path.relative(path.dirname(stateDir), root);
+  const rel = path.relative(canonical(path.dirname(stateDir)), canonical(root));
   return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : '';
 }
 
@@ -177,7 +225,7 @@ function inferTask(cwd, stateDir = findStateDir(cwd)) {
   if (mainRepoRoot(cwd)) return taskFromBranch(currentBranch(cwd));
   const wt = taskFromWorktreePath(cwd);
   if (wt && stateDir && fs.existsSync(path.join(stateDir, 'tasks', `${wt}.md`))) return wt;
-  // Raiz do projeto, fora de qualquer repositório: vale a task se só uma branch tiver arquivo de task.
+  // Project root, outside any repository: use the task only if exactly one branch has a task file.
   const cfg = stateDir ? readConfig(stateDir) : {};
   if (cfg.modo !== 'projeto') return '';
   const ids = new Set();
@@ -193,7 +241,7 @@ function inferAgent(cwd) {
   const top = git(['rev-parse', '--show-toplevel'], cwd);
   const wt = taskFromWorktreePath(top || cwd);
   if (wt) return `wt-${wt}`;
-  if (!top) return 'principal'; // raiz do projeto
+  if (!top) return 'principal'; // project root
   return path.resolve(top) === path.resolve(mainRepoRoot(cwd)) ? 'principal' : path.basename(top);
 }
 
@@ -276,7 +324,7 @@ function firstField(block, label) {
   return m ? m[1].trim() : '';
 }
 
-// ---------- eventos ----------
+// ---------- events ----------
 
 function parseEventLine(line) {
   const ts = line.split(/\s+/, 1)[0];
@@ -353,7 +401,7 @@ function loadTasks(stateDir, events) {
     const t = {
       ...data,
       id,
-      // modo projeto: a task pode tocar vários repositórios (repos) e ter um PR em cada (prs)
+      // project mode: a task may touch several repositories (repos) and have one PR in each (prs)
       repo: data.repo || lista(data.repos).join(', '),
       pr: data.pr || lista(data.prs).join(', '),
       pendencias: Array.isArray(data.pendencias) ? data.pendencias : data.pendencias ? [data.pendencias] : [],
@@ -370,7 +418,7 @@ function loadTasks(stateDir, events) {
     Object.assign(t, classify(t));
     tasks.push(t);
   }
-  // progresso das filhas na mãe
+  // children's progress on the parent task
   const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
   for (const t of tasks) {
     const kids = tasks.filter((k) => k.mae === t.id || t.filhas.includes(k.id));
@@ -409,19 +457,25 @@ function render(stateDir) {
   writeAtomic(path.join(stateDir, 'index.json'), json);
   const tpl = fs.readFileSync(path.join(KIT_DIR, 'dashboard.template.html'), 'utf8');
   const safe = JSON.stringify(index).replace(/</g, '\\u003c');
-  writeAtomic(path.join(stateDir, 'dashboard.html'), tpl.replace('/*__INITIAL_DATA__*/null', safe));
+  // a function, not a string: in a replacement string, $' $` $& would expand into pieces of the template
+  // (including </script>), letting a task title open a new script block
+  writeAtomic(path.join(stateDir, 'dashboard.html'), tpl.replace('/*__INITIAL_DATA__*/null', () => safe));
   return index;
 }
 
 // ---------- init ----------
 
+// Owner-only (0700/0600): the state holds task specs, agent logs and, in worktrees, copies of .env.
+// No effect on Windows, where access comes from the user profile ACLs.
 function createStateDir(stateDir) {
-  fs.mkdirSync(path.join(stateDir, 'tasks'), { recursive: true });
+  fs.mkdirSync(path.join(stateDir, 'tasks'), { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(stateDir, 0o700); } catch {}
   const ev = path.join(stateDir, 'events.log');
-  if (!fs.existsSync(ev)) fs.writeFileSync(ev, '');
+  if (!fs.existsSync(ev)) fs.writeFileSync(ev, '', { mode: 0o600 });
 }
 
-const ADO_DEFAULTS = { ado_url: '', ado_projeto: '', ado_area: '', max_agentes: 2 };
+// push_automatico: false -> headless agents stop at the gate and the person pushes after reviewing.
+const ADO_DEFAULTS = { ado_url: '', ado_projeto: '', ado_area: '', max_agentes: 2, push_automatico: false };
 
 function init(cwd) {
   const existing = findStateDir(cwd);
@@ -432,7 +486,7 @@ function init(cwd) {
   return initProject(path.resolve(cwd));
 }
 
-// Modo projeto: a pasta não é versionada, então não há o que excluir do git.
+// Project mode: the folder is not versioned, so there is nothing to exclude from git.
 function initProject(root) {
   const stateDir = path.join(root, DIRNAME);
   createStateDir(stateDir);
@@ -444,7 +498,7 @@ function initProject(root) {
     const caminho = path.relative(root, dir).replace(/\\/g, '/');
     if (known.has(caminho)) continue;
     const repo = { caminho, remote: sanitizeRemote(git(['remote', 'get-url', 'origin'], dir)), base: defaultBranch(dir) };
-    // repositório só de contexto (ADRs, convenções): lido nas regras, sem tasks nem PRs
+    // context-only repository (ADRs, conventions): read for rules, no tasks or PRs
     if (/^\.?context/i.test(path.basename(dir))) repo.contexto = true;
     const locais = localFiles(dir);
     if (locais.length) repo.arquivos_locais = locais;
@@ -452,6 +506,7 @@ function initProject(root) {
   }
   cfg.repos.sort((a, b) => a.caminho.localeCompare(b.caminho));
   writeAtomic(file, JSON.stringify(cfg, null, 2) + '\n');
+  try { fs.chmodSync(file, 0o600); } catch {}
   render(stateDir);
   return stateDir;
 }
@@ -463,15 +518,15 @@ function initRepo(root) {
   if (!fs.existsSync(cfg)) {
     const remote = sanitizeRemote(git(['remote', 'get-url', 'origin'], root));
     const locais = localFiles(root);
-    fs.writeFileSync(cfg, JSON.stringify({ repo: path.basename(root), remote, ...(locais.length ? { arquivos_locais: locais } : {}), ...ADO_DEFAULTS }, null, 2) + '\n');
+    fs.writeFileSync(cfg, JSON.stringify({ repo: path.basename(root), remote, ...(locais.length ? { arquivos_locais: locais } : {}), ...ADO_DEFAULTS }, null, 2) + '\n', { mode: 0o600 });
   }
   excludeLocally(root, DIRNAME);
   render(stateDir);
   return stateDir;
 }
 
-// Acrescenta uma linha ao info/exclude do repositório (nunca ao .gitignore do time). O arquivo fica
-// no diretório git comum, então vale para a cópia principal e para todos os worktrees.
+// Appends a line to the repository's info/exclude (never to the team's .gitignore). The file lives
+// in the common git dir, so it applies to the main checkout and to every worktree.
 function appendExclude(repoDir, line) {
   const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir'], repoDir) || path.join(repoDir, '.git');
   const exclude = path.join(common, 'info', 'exclude');
@@ -488,7 +543,7 @@ function excludeLocally(root, name) {
   if (!cur.split(/\r?\n/).some((l) => l.trim() === name)) appendExclude(root, `${name}/`);
 }
 
-// .env* da raiz do repositório que o git ignora: não vêm num worktree novo, o dispatch copia.
+// .env* files at the repository root that git ignores: a new worktree lacks them, so dispatch copies them.
 function localFiles(repo) {
   let names;
   try { names = fs.readdirSync(repo); } catch { return []; }
@@ -499,9 +554,9 @@ function localFiles(repo) {
 
 // ---------- worktrees (dispatch) ----------
 //
-// Um worktree por repositório da task, em <pasta>/.worktrees/<id>/<caminho> (modo projeto) ou
-// <repo>/.worktrees/<id> (modo repositório). Ficam dentro da pasta da sessão de propósito: num
-// sandbox que só expõe essa pasta, um worktree fora dela não existiria.
+// One worktree per task repository, at <folder>/.worktrees/<id>/<path> (project mode) or
+// <repo>/.worktrees/<id> (repository mode). They live inside the session folder on purpose: in a
+// sandbox that only exposes that folder, a worktree outside it would not exist.
 
 function gitOrThrow(args, cwd, what) {
   try {
@@ -511,7 +566,23 @@ function gitOrThrow(args, cwd, what) {
   }
 }
 
+// The id becomes a file and folder name: no slashes, no `..`, no leading `-`.
+function assertSafeId(id) {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(String(id)) || String(id).includes('..')) {
+    throw new Error(`id inválido: ${JSON.stringify(id)} (use só letras, números, _ . e -)`);
+  }
+}
+
+// Branch and base go on the git command line: a value starting with `-` would become an option.
+function assertSafeRef(ref, repo, what) {
+  const r = String(ref);
+  if (!r || r.startsWith('-') || !git(['check-ref-format', '--branch', r], repo)) {
+    throw new Error(`${what} inválida: ${JSON.stringify(r)} (não é um nome de branch aceito pelo git)`);
+  }
+}
+
 function readTask(stateDir, id) {
+  assertSafeId(id);
   const file = path.join(stateDir, 'tasks', `${id}.md`);
   if (!fs.existsSync(file)) throw new Error(`a task ${id} não existe em ${path.dirname(file)}`);
   return parseFrontmatter(fs.readFileSync(file, 'utf8')).data;
@@ -537,13 +608,20 @@ function copyLocalFiles(r) {
   for (const f of r.arquivos_locais) {
     const src = path.resolve(r.repo, f);
     const dst = path.resolve(r.wt, f);
-    if (path.relative(r.repo, src).startsWith('..') || !fs.existsSync(src)) continue;
+    // only a real file inside the repository: on Windows, another drive makes path.relative return an
+    // absolute path (not starting with ..), and a symbolic link would take the copy outside
+    const rel = path.relative(r.repo, src);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    let st;
+    try { st = fs.lstatSync(src); } catch { continue; }
+    if (!st.isFile()) continue;
     if (!fs.existsSync(dst)) {
       fs.mkdirSync(path.dirname(dst), { recursive: true });
       fs.copyFileSync(src, dst);
+      try { fs.chmodSync(dst, 0o600); } catch {}
       copied.push(f);
     }
-    // se a branch da task não ignora o arquivo (segredos, em geral), um `git add -A` o commitaria
+    // if the task branch does not ignore the file (usually secrets), a `git add -A` would commit it
     if (!git(['check-ignore', f], r.wt)) appendExclude(r.wt, `/${f.replace(/\\/g, '/')}`);
   }
   return copied;
@@ -554,8 +632,10 @@ function worktreeAdd(stateDir, id) {
   const branch = String(data.branch || '');
   if (!branch) throw new Error(`a task ${id} não tem branch`);
   const repos = taskRepos(stateDir, id, data);
-  // confere tudo antes de criar qualquer worktree, para não deixar a task pela metade
+  // check everything before creating any worktree, so the task is never left half done
   for (const r of repos) {
+    assertSafeRef(branch, r.repo, 'branch');
+    if (r.base) assertSafeRef(r.base, r.repo, 'base');
     if (isDir(r.wt)) {
       if (currentBranch(r.wt) !== branch) throw new Error(`${r.wt} existe mas não está na branch ${branch}`);
     } else if (currentBranch(r.repo) === branch) {
@@ -568,7 +648,7 @@ function worktreeAdd(stateDir, id) {
   for (const r of repos) {
     let estado = 'reaproveitado';
     if (!isDir(r.wt)) {
-      fs.mkdirSync(path.dirname(r.wt), { recursive: true });
+      fs.mkdirSync(path.dirname(r.wt), { recursive: true, mode: 0o700 });
       const exists = git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], r.repo);
       const base = r.base || defaultBranch(r.repo) || 'HEAD';
       const start = git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}`], r.repo) ? `origin/${base}` : base;
@@ -586,7 +666,7 @@ function worktreeRemove(stateDir, id) {
   const repos = taskRepos(stateDir, id, readTask(stateDir, id)).filter((r) => isDir(r.wt));
   const dirty = repos.filter((r) => gitOrThrow(['status', '--porcelain'], r.wt, `não consegui ler ${r.wt}`) !== '');
   if (dirty.length) throw new Error(`há alterações não commitadas em: ${dirty.map((r) => r.caminho).join(', ')}. Commite ou descarte antes de remover`);
-  // --force só porque arquivos ignorados (.env copiado, node_modules) impediriam a remoção
+  // --force only because ignored files (copied .env, node_modules) would block the removal
   for (const r of repos) gitOrThrow(['worktree', 'remove', '--force', r.wt], r.repo, `não consegui remover o worktree de ${r.caminho}`);
   try { fs.rmdirSync(path.join(path.dirname(stateDir), WT_DIR, id)); } catch {}
   return { task: id, removidos: repos.map((r) => r.caminho) };
@@ -596,9 +676,9 @@ function worktreeRemove(stateDir, id) {
 
 const SKIP = new Set(['node_modules', '.git', DIRNAME, '.worktrees', 'dist', 'build', 'bin', 'obj', '.next', 'coverage', 'vendor']);
 const CONTEXT_DIRS = new Set(['context', 'contexto', '.context', 'docs', 'doc', 'adr', 'adrs', 'decisions']);
-// regras de agentes dentro de pasta oculta: .claude/rules, .kiro/steering, .cursor/rules
+// agent rules inside hidden folders: .claude/rules, .kiro/steering, .cursor/rules
 const RULE_DIRS = new Set(['rules', 'steering']);
-// histórico e planos não são regra: ficam fora do resumo
+// history and plans are not rules: they stay out of the summary
 const CONTEXT_NOISE_DIRS = new Set(['plans', 'planos', 'archive', 'arquivo', 'legacy']);
 const CONTEXT_NOISE_FILE = /^changelog/i;
 const CONFIG_RE = /^(\.eslintrc.*|eslint\.config\..*|tsconfig.*\.json|package\.json|\.editorconfig|\.prettierrc.*|prettier\.config\..*|biome\.json|\.stylelintrc.*|Directory\.Build\.props|\.globalconfig|pyproject\.toml|ruff\.toml)$/i;
@@ -628,7 +708,7 @@ function walk(dir, depth, out, inContext) {
 
 function contextStatus(cwd) {
   const stateDir = resolveStateDir(cwd);
-  // modo projeto: o contexto é o da pasta do projeto inteira (todos os repositórios e o de contexto)
+  // project mode: the context is the whole project folder (every repository plus the context one)
   const top = (stateDir && readConfig(stateDir).modo === 'projeto' ? path.dirname(stateDir) : git(['rev-parse', '--show-toplevel'], cwd)) || cwd;
   const files = [];
   walk(top, 2, files, false);
@@ -656,8 +736,10 @@ function readStdin() {
   try { return fs.readFileSync(0, 'utf8'); } catch { return ''; }
 }
 
-// git com opções globais antes do subcomando: `git -C backend push`, `git -c user.name=x commit`
-const gitCmd = (sub) => new RegExp(String.raw`\bgit\s+(?:-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+)\s+)*${sub}\b`);
+// git in any form (git, git.exe, "git", /usr/bin/git, C:\...\git.exe) with global options before the
+// subcommand: `git -C backend push`, `git -c "a=b c" commit`, `git --no-pager push`, `git --git-dir=x push`
+const GIT_PREFIX = String.raw`(?:^|[\s;&|(\\/"'])git(?:\.exe)?["']?(?:\s+(?:-[Cc]\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)|--?[^\s;&|]+))*\s+`;
+const gitCmd = (sub) => new RegExp(`${GIT_PREFIX}${sub}\\b`, 'i');
 const GIT_PUSH = gitCmd('push');
 
 const BASH_EVENTS = [
@@ -667,8 +749,8 @@ const BASH_EVENTS = [
   [/\b(npm|pnpm|yarn|bun)\s+(run\s+)?test\b|\bnpx\s+(jest|vitest|playwright)\b|\b(jest|vitest|pytest|dotnet\s+test|go\s+test|cargo\s+test|mvn\s+test|gradle\w*\s+test)\b/, 'teste'],
 ];
 
-// O Claude Code dispara PostToolUse quando o comando sai com 0 (a resposta não traz exitCode)
-// e PostToolUseFailure quando sai com outro código (`error: "Exit code N"`).
+// Claude Code fires PostToolUse when the command exits 0 (the response has no exitCode)
+// and PostToolUseFailure when it exits with another code (`error: "Exit code N"`).
 function testResult(name, input) {
   const resp = input.tool_response && typeof input.tool_response === 'object' ? input.tool_response : {};
   const code = resp.exitCode ?? resp.exit_code ?? resp.returnCode;
@@ -684,9 +766,10 @@ function hook() {
   const ti = input.tool_input || {};
   const shell = tool === 'Bash' || tool === 'PowerShell';
   const sessionCwd = input.cwd || process.cwd();
-  const cwd = shell ? commandCwd(String(ti.command || ''), sessionCwd) : sessionCwd;
+  const shellHit = shell ? BASH_EVENTS.find(([re]) => re.test(String(ti.command || ''))) : null;
+  const cwd = shell ? commandCwd(String(ti.command || ''), sessionCwd, shellHit && shellHit[0]) : sessionCwd;
   const stateDir = findStateDir(cwd);
-  if (!stateDir) return; // sem .work-state: não faz nada
+  if (!stateDir) return; // no .work-state: do nothing
   const name = input.hook_event_name;
   const fields = {};
   if (name === 'Stop') fields.evento = 'agente-parado';
@@ -694,19 +777,17 @@ function hook() {
   else if (name === 'PostToolUse' || name === 'PostToolUseFailure') {
     const failed = name === 'PostToolUseFailure';
     if (shell) {
-      const cmd = String(ti.command || '');
-      const hit = BASH_EVENTS.find(([re]) => re.test(cmd));
+      const hit = shellHit;
       if (!hit) return;
       if (hit[1] === 'teste') fields.resultado = testResult(name, input);
-      else if (failed) return; // commit, push ou PR que falhou não aconteceu
+      else if (failed) return; // a failed commit, push or PR did not happen
       fields.evento = hit[1];
       const repo = repoOf(stateDir, cwd);
       if (repo) fields.repo = repo;
     } else if (failed) return;
     else if (['Edit', 'Write', 'MultiEdit'].includes(tool)) {
       const fp = path.resolve(sessionCwd, String(ti.file_path || ''));
-      const tasksDir = path.join(stateDir, 'tasks') + path.sep;
-      if (!fp.toLowerCase().startsWith(tasksDir.toLowerCase()) || !fp.endsWith('.md')) return;
+      if (!isTaskFile(stateDir, fp)) return;
       fields.evento = 'task-atualizada';
       fields.task = path.basename(fp, '.md');
     } else return;
@@ -715,41 +796,89 @@ function hook() {
   render(stateDir);
 }
 
-function guard() {
-  let input = {};
-  try { input = JSON.parse(readStdin() || '{}'); } catch {}
-  if (process.env.WS_ALLOW_PUSH === '1') return 0;
-  const cmd = String((input.tool_input || {}).command || '');
-  if (!GIT_PUSH.test(cmd)) return 0;
-  const cwd = commandCwd(cmd, input.cwd || process.cwd());
-  const stateDir = findStateDir(cwd);
-  const task = inferTask(cwd, stateDir);
-  if (!stateDir || !task) return 0;
+// Returns the block message for a push run in `dir`, or '' when the push may go ahead.
+function pushBlock(dir) {
+  const stateDir = findStateDir(dir);
+  const task = stateDir ? inferTask(dir, stateDir) : '';
+  if (!stateDir || !task) return '';
   const file = path.join(stateDir, 'tasks', `${task}.md`);
-  if (!fs.existsSync(file)) return 0;
+  if (!fs.existsSync(file)) return '';
   const { data } = parseFrontmatter(fs.readFileSync(file, 'utf8'));
-  if (data.gate === 'passou') return 0;
-  process.stderr.write(
+  if (data.gate === 'passou') return '';
+  return (
     `Push bloqueado: o gate da task ${task} está "${data.gate || 'nao-rodou'}". ` +
     `Rode /gate ${task} e só faça push quando gate: passou. ` +
     `Para liberar manualmente, a pessoa pode definir WS_ALLOW_PUSH=1.\n`
   );
+}
+
+// Only the person approves a spec: a headless agent (WS_AGENT set) may not write spec_aprovada: true.
+function guardEdit(input) {
+  if (!process.env.WS_AGENT) return 0;
+  const ti = input.tool_input || {};
+  const stateDir = findStateDir(input.cwd || process.cwd());
+  if (!stateDir) return 0;
+  const fp = path.resolve(input.cwd || process.cwd(), String(ti.file_path || ''));
+  if (!isTaskFile(stateDir, fp)) return 0;
+  const novo = [ti.new_string, ti.content, ...(Array.isArray(ti.edits) ? ti.edits.map((e) => e && e.new_string) : [])]
+    .filter((s) => typeof s === 'string').join('\n');
+  if (!/^\s*spec_aprovada:\s*["']?true\b/m.test(novo)) return 0;
+  let atual = false;
+  try { atual = parseFrontmatter(fs.readFileSync(fp, 'utf8')).data.spec_aprovada === true; } catch {}
+  if (atual) return 0;
+  process.stderr.write('Bloqueado: só a pessoa aprova a spec. Um agente headless não pode gravar spec_aprovada: true; pare e peça a aprovação.\n');
   return 2;
+}
+
+function guard() {
+  let input = {};
+  try { input = JSON.parse(readStdin() || '{}'); } catch {}
+  if (['Edit', 'Write', 'MultiEdit'].includes(input.tool_name)) return guardEdit(input);
+  if (process.env.WS_ALLOW_PUSH === '1') return 0;
+  const cmd = String((input.tool_input || {}).command || '');
+  if (!GIT_PUSH.test(cmd)) return 0;
+  // Fail closed: once the command is a push, any error while checking blocks it instead of letting it through.
+  try {
+    for (const { seg, dir } of segmentDirs(cmd, input.cwd || process.cwd())) {
+      if (!GIT_PUSH.test(seg)) continue;
+      const msg = pushBlock(dir);
+      if (msg) { process.stderr.write(msg); return 2; }
+    }
+    return 0;
+  } catch (e) {
+    process.stderr.write(`Push bloqueado: não consegui conferir o gate da task (${e.message}). Confira o .work-state e tente de novo.\n`);
+    return 2;
+  }
 }
 
 // ---------- serve ----------
 
+// Only what the dashboard consumes. Specs, agent logs and config.json never leave through the server.
+const ROTAS = new Map([
+  ['/', ['dashboard.html', 'text/html; charset=utf-8']],
+  ['/dashboard.html', ['dashboard.html', 'text/html; charset=utf-8']],
+  ['/index.json', ['index.json', 'application/json; charset=utf-8']],
+]);
+
 function serve(stateDir, port) {
-  const types = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.log': 'text/plain; charset=utf-8' };
+  // Host checked against DNS rebinding: a site pointing its own domain at 127.0.0.1 reads nothing
+  const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
   const server = http.createServer((req, res) => {
-    let rel = decodeURIComponent((req.url || '/').split('?')[0]);
-    if (rel === '/') rel = '/dashboard.html';
-    const file = path.resolve(stateDir, '.' + rel);
-    if (!file.startsWith(path.resolve(stateDir)) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-      res.writeHead(404); res.end('não encontrado'); return;
+    const fim = (code, msg) => { res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(msg); };
+    try {
+      if (!hosts.has(String(req.headers.host || '').toLowerCase())) return fim(403, 'Host não permitido');
+      if (req.method !== 'GET' && req.method !== 'HEAD') return fim(405, 'método não permitido');
+      const rota = ROTAS.get((req.url || '/').split('?')[0]);
+      if (!rota) return fim(404, 'não encontrado');
+      const file = path.join(stateDir, rota[0]);
+      if (!fs.existsSync(file) || fs.lstatSync(file).isSymbolicLink()) return fim(404, 'não encontrado');
+      res.writeHead(200, { 'Content-Type': rota[1], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      if (req.method === 'HEAD') return res.end();
+      fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    } catch {
+      if (!res.headersSent) fim(500, 'erro');
+      else res.destroy();
     }
-    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
-    fs.createReadStream(file).pipe(res);
   });
   server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `porta ${port} em uso (o painel já pode estar no ar: http://127.0.0.1:${port}/)` : e.message); process.exit(1); });
   server.listen(port, '127.0.0.1', () => console.log(`painel: http://127.0.0.1:${port}/  (Ctrl+C para parar)`));
@@ -805,7 +934,7 @@ function main() {
         console.log(JSON.stringify(sub === 'add' ? worktreeAdd(d, id) : worktreeRemove(d, id), null, 2));
         break;
       }
-      case 'hook': try { hook(); } catch {} process.exit(0); // hook nunca falha a sessão
+      case 'hook': try { hook(); } catch {} process.exit(0); // a hook never fails the session
       case 'guard': { let code = 0; try { code = guard(); } catch {} process.exit(code); }
       default:
         const help = [];

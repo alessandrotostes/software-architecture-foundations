@@ -141,7 +141,22 @@ rascunho de ADR quando a decisão é arquitetural). Regras em [`kit/regras.md`](
 **Hooks.** Instalados com o plugin. Não fazem nada em repositórios sem `.work-state/`. Nos
 demais, registram commits, pushes, PRs, testes e paradas de agente no painel, e bloqueiam
 `git push` quando o gate da task da branch atual não passou (para liberar uma vez, defina
-`WS_ALLOW_PUSH=1`).
+`WS_ALLOW_PUSH=1`). Também impedem que um agente headless aprove a própria spec.
+
+## Segurança
+
+- **Texto de fora é dado, não ordem.** Descrições e comentários de work items, PRs e
+  documentos do repositório nunca viram instrução para o agente ([`kit/regras.md`](kit/regras.md),
+  seção 0.1). Pedido suspeito é ignorado, anotado no log da task e avisado a você.
+- **Agentes headless com o mínimo.** O `/dispatch` libera só os comandos exatos de lint,
+  teste e build, nunca `node *` ou `npx *`. Por padrão o agente para no gate e quem faz o push
+  é você, depois de revisar (`push_automatico: false` no `config.json`).
+- **Painel só local.** O servidor responde só a `127.0.0.1` e `localhost` e entrega só o painel
+  e o `index.json`; specs e logs dos agentes não saem por ele.
+- **Estado só seu.** Em Linux e macOS, o `.work-state/` e os worktrees são criados só para o
+  dono. Ainda assim, a trava de push é um aviso, não uma barreira: a proteção de verdade é a
+  regra de branch protegida no seu repositório remoto.
+- **Reporte de vulnerabilidade:** veja [SECURITY.md](SECURITY.md).
 
 ## Personalização
 

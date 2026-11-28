@@ -25,14 +25,22 @@ Regra que torna isso seguro: **uma task, uma pasta de worktrees, um agente**, e 
    1. Atualize as bases: em cada repositório que a task toca, `git -C <repositório> fetch origin`. Se falhar, siga com o que existe localmente e avise.
    2. Worktrees: `node KIT/ws.mjs worktree add <id>`. Ele cria (ou reaproveita) um worktree por repositório da task, **dentro da pasta da sessão** (`.worktrees/<id>/<caminho>` no modo projeto, `.worktrees/<id>` no modo repositório), na branch da task, a partir da `base` do repositório, e copia os `arquivos_locais` (como `.env`). Leia o JSON da saída: `cwd` é a pasta de trabalho do agente. Se ele recusar (por exemplo, a branch da task está em uso na cópia principal), pule a task e diga o motivo e como resolver.
    3. Grave em `tasks/<id>.md`: `worktree: <cwd>`, `agente: wt-<id>`, `iniciado_em`, `atualizado_em`.
-   4. Inicie a sessão headless em segundo plano (na ferramenta Bash, `run_in_background`; num terminal, `&`), dentro de `cwd`, com o estado apontando para o `.work-state/` principal:
+   4. Inicie a sessão headless em segundo plano (na ferramenta Bash, `run_in_background`; num terminal, `&`), dentro de `cwd`, com o estado apontando para o `.work-state/` principal. O `<id>` já foi validado pelo `worktree add` (só letras, números, `_`, `.` e `-`); os caminhos vão entre aspas:
       ```
-      cd "<cwd>" && WORK_STATE_DIR="<STATE>" WS_TASK=<id> WS_AGENT=wt-<id> \
+      umask 077; cd "<cwd>" && WORK_STATE_DIR="<STATE>" WS_TASK="<id>" WS_AGENT="wt-<id>" \
         claude -p "/software-architecture-foundations:implement <id>" \
-          --allowedTools "Read,Edit,Write,Glob,Grep,Bash(cd *),Bash(git *),Bash(npm *),Bash(npx *),Bash(pnpm *),Bash(node *)" \
+          --allowedTools "<lista>" \
           > "<STATE>/agent-<id>.log" 2>&1
       ```
-      Ajuste `--allowedTools` aos comandos de instalação, lint, teste e build de cada repositório (veja o `package.json` ou equivalente). Não use `--dangerously-skip-permissions`. O hook de push sem gate continua valendo.
+      **Monte `<lista>` com o mínimo**, a partir dos scripts reais de cada repositório (`package.json` ou equivalente). Base:
+      ```
+      Read,Edit,Write,Glob,Grep,Bash(cd *),Bash(git status*),Bash(git diff*),Bash(git log*),Bash(git show*),Bash(git add *),Bash(git commit *),Bash(git -C *),Bash(node <KIT>/ws.mjs *)
+      ```
+      Troque `<KIT>` pelo caminho absoluto da pasta `kit/`, escrito do mesmo jeito que o agente vai chamar o script.
+      mais os comandos de instalação reprodutível, lint, typecheck, teste e build do projeto, cada um pelo nome exato, por exemplo `Bash(npm ci)`, `Bash(npm test*)`, `Bash(npm run lint*)`, `Bash(npm run typecheck*)`, `Bash(npm run build*)`, `Bash(node --test*)` (ou os equivalentes de `pnpm`, `dotnet`, `pytest`...).
+      - **Nunca** libere curingas que executam código arbitrário: `Bash(node *)`, `Bash(npx *)`, `Bash(npm *)`, `Bash(pnpm *)`, `Bash(bash *)`, `Bash(sh *)`, `Bash(curl *)`, `Bash(powershell *)`.
+      - `Bash(git push *)` e `Bash(gh pr create *)` só entram se `push_automatico` for `true` no `config.json`. Por padrão o agente para no gate e a pessoa faz o push depois de revisar.
+      - Não use `--dangerously-skip-permissions`. Os hooks continuam valendo: o push sem gate é bloqueado e o agente não consegue aprovar a própria spec.
    5. Rode `ws.mjs event evento=agente-iniciado task=<id> agente=wt-<id>`.
    6. Depois de alguns segundos, leia as primeiras linhas de `<STATE>/agent-<id>.log`: erro de login ou de permissão aparece ali. Com login expirado, avise que a pessoa precisa rodar `claude auth login` (ou `claude setup-token`, para agentes sem supervisão).
 5. Responda com o que foi disparado (id, `cwd`, branch, repositórios) e o que foi pulado e por quê. Lembre que:

@@ -1,6 +1,6 @@
-// Testes do kit/ws.mjs pela interface pública: os comandos recebem o mesmo stdin e cwd que o
-// Claude Code passa e gravam (ou não) no .work-state/.
-// Rodar: node --test
+// Tests for kit/ws.mjs through its public interface: commands get the same stdin and cwd that
+// Claude Code passes, and write (or not) to .work-state/.
+// Run: node --test
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WS = path.join(ROOT, 'kit', 'ws.mjs');
 
-// Sem WS_TASK/WS_AGENT/WORK_STATE_DIR herdados do ambiente de quem roda os testes.
+// No WS_TASK/WS_AGENT/WORK_STATE_DIR inherited from the environment running the tests.
 const BASE_ENV = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !['WS_TASK', 'WS_AGENT', 'WORK_STATE_DIR', 'WS_ALLOW_PUSH'].includes(k)),
 );
@@ -29,6 +29,9 @@ function ws(args, { cwd, input, env = {} }) {
 function git(args, cwd) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 }
+
+// Canonical temp dir: os.tmpdir() is a symlink on macOS and may be an 8.3 short name on Windows.
+const realTmp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 
 function makeRepo(dir, { branch, remote } = {}) {
   fs.mkdirSync(dir, { recursive: true });
@@ -49,8 +52,8 @@ function readEvents(stateDir) {
   return fs.readFileSync(path.join(stateDir, 'events.log'), 'utf8').split('\n').filter(Boolean);
 }
 
-// Formatos capturados do Claude Code: comando com saída 0 dispara PostToolUse sem exitCode;
-// saída diferente de zero dispara PostToolUseFailure com `error: "Exit code N"`.
+// Formats captured from Claude Code: a command exiting 0 fires PostToolUse without exitCode;
+// a non-zero exit fires PostToolUseFailure with `error: "Exit code N"`.
 const bashOk = (command) => ({
   hook_event_name: 'PostToolUse',
   tool_name: 'Bash',
@@ -78,7 +81,7 @@ describe('modo repositório', () => {
   const events = () => readEvents(path.join(repo, '.work-state'));
 
   beforeEach(() => {
-    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-test-'));
+    repo = realTmp('ws-test-');
     git(['init', '-q'], repo);
     assert.equal(ws(['init'], { cwd: repo }).status, 0);
   });
@@ -127,7 +130,7 @@ describe('modo repositório', () => {
   });
 
   test('não deve gravar o remote com credenciais no config.json', () => {
-    const outro = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-test-'));
+    const outro = realTmp('ws-test-');
     try {
       makeRepo(outro, { remote: 'https://usuario:segredo@example.com/org/app.git' });
       assert.equal(ws(['init'], { cwd: outro }).status, 0);
@@ -146,7 +149,7 @@ describe('modo projeto (pasta com vários repositórios)', () => {
   let state;
 
   beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-proj-'));
+    tmp = realTmp('ws-proj-');
     proj = path.join(tmp, 'projeto');
     makeRepo(path.join(proj, 'backend'), { branch: 'feat/1234-filtro', remote: 'https://usuario:segredo@example.com/org/backend.git' });
     makeRepo(path.join(proj, 'frontend'), { remote: 'git@example.com:org/frontend.git' });
@@ -232,7 +235,7 @@ describe('modo projeto (pasta com vários repositórios)', () => {
   });
 
   test('hook deve achar o repositório quando o Claude Code já aplicou o cd ao cwd da sessão', () => {
-    // depois de um comando que deu certo, o cwd do PostToolUse já é o destino do cd
+    // after a successful command, the PostToolUse cwd is already the cd target
     init();
     const backend = path.join(proj, 'backend');
     ws(['hook'], { cwd: backend, input: { cwd: backend, ...bashOk('cd backend && npm test') } });
@@ -244,6 +247,14 @@ describe('modo projeto (pasta com vários repositórios)', () => {
     git(['checkout', '-q', '-b', 'feat/77-tela'], path.join(proj, 'frontend'));
     ws(['hook'], { cwd: proj, input: { cwd: proj, ...bashOk('git -C frontend commit -m "x"') } });
     assert.match(readEvents(state)[0], /task=77 .*evento=commit repo=frontend$/);
+  });
+
+  test('hook deve atribuir o repositório quando o projeto é acessado por um link', () => {
+    init();
+    const link = path.join(tmp, 'atalho');
+    fs.symlinkSync(proj, link, 'junction'); // 'junction' needs no privilege on Windows and is ignored elsewhere
+    ws(['hook'], { cwd: link, input: { cwd: link, ...bashOk('cd backend && npm test') } });
+    assert.match(readEvents(state)[0], /task=1234 .*evento=teste resultado=ok repo=backend$/);
   });
 
   test('hook na raiz do projeto deve deduzir a task da única branch que tem arquivo de task', () => {
@@ -307,7 +318,7 @@ describe('worktrees por task (dispatch)', () => {
   const branchOf = (dir) => git(['branch', '--show-current'], dir);
 
   beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-wt-'));
+    tmp = realTmp('ws-wt-');
     proj = path.join(tmp, 'projeto');
     const backend = path.join(proj, 'backend');
     makeRepo(backend);
@@ -348,7 +359,7 @@ describe('worktrees por task (dispatch)', () => {
 
   test('worktree add deve impedir que o .env copiado entre num commit quando a branch não o ignora', () => {
     const backend = path.join(proj, 'backend');
-    git(['branch', 'feat/557-antiga', 'HEAD~1'], backend); // branch de antes do .gitignore
+    git(['branch', 'feat/557-antiga', 'HEAD~1'], backend); // branch from before the .gitignore
     write(path.join(state, 'tasks', '557.md'), taskComRepos(557, ['backend'], 'feat/557-antiga'));
     assert.equal(add('557').status, 0);
     const wt = path.join(proj, '.worktrees', '557', 'backend');
