@@ -34,6 +34,22 @@ function git(args, cwd) {
   }
 }
 
+// One spelling per folder: resolves symlinks (macOS /var -> /private/var) and Windows 8.3 short names,
+// so that paths from git, from the session and from tool calls compare equal. A file that does not
+// exist yet is resolved through its nearest existing parent.
+function canonical(p) {
+  const abs = path.resolve(p);
+  try { return fs.realpathSync.native(abs); } catch {}
+  const parent = path.dirname(abs);
+  return parent === abs ? abs : path.join(canonical(parent), path.basename(abs));
+}
+
+// Is `file` a task file of this state folder? Case-insensitive, for Windows and macOS.
+function isTaskFile(stateDir, file) {
+  const tasksDir = canonical(path.join(stateDir, 'tasks')) + path.sep;
+  return file.endsWith('.md') && canonical(file).toLowerCase().startsWith(tasksDir.toLowerCase());
+}
+
 // Root of the main repository, even when called from inside a worktree.
 function mainRepoRoot(cwd) {
   const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir'], cwd);
@@ -184,7 +200,7 @@ function repoOf(stateDir, cwd) {
   if (readConfig(stateDir).modo !== 'projeto') return '';
   const root = mainRepoRoot(cwd);
   if (!root) return '';
-  const rel = path.relative(path.dirname(stateDir), root);
+  const rel = path.relative(canonical(path.dirname(stateDir)), canonical(root));
   return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : '';
 }
 
@@ -771,8 +787,7 @@ function hook() {
     } else if (failed) return;
     else if (['Edit', 'Write', 'MultiEdit'].includes(tool)) {
       const fp = path.resolve(sessionCwd, String(ti.file_path || ''));
-      const tasksDir = path.join(stateDir, 'tasks') + path.sep;
-      if (!fp.toLowerCase().startsWith(tasksDir.toLowerCase()) || !fp.endsWith('.md')) return;
+      if (!isTaskFile(stateDir, fp)) return;
       fields.evento = 'task-atualizada';
       fields.task = path.basename(fp, '.md');
     } else return;
@@ -804,8 +819,7 @@ function guardEdit(input) {
   const stateDir = findStateDir(input.cwd || process.cwd());
   if (!stateDir) return 0;
   const fp = path.resolve(input.cwd || process.cwd(), String(ti.file_path || ''));
-  const tasksDir = path.join(stateDir, 'tasks') + path.sep;
-  if (!fp.toLowerCase().startsWith(tasksDir.toLowerCase()) || !fp.endsWith('.md')) return 0;
+  if (!isTaskFile(stateDir, fp)) return 0;
   const novo = [ti.new_string, ti.content, ...(Array.isArray(ti.edits) ? ti.edits.map((e) => e && e.new_string) : [])]
     .filter((s) => typeof s === 'string').join('\n');
   if (!/^\s*spec_aprovada:\s*["']?true\b/m.test(novo)) return 0;

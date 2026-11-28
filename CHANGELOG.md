@@ -9,6 +9,7 @@
 - **Worktrees (SEC-04):** id com caminho, branch ou base começando por `-` ou inválida para o git, `arquivos_locais` fora do repositório (inclusive outro disco no Windows) e links simbólicos são recusados.
 - **Trava de push (SEC-05):** reconhece `git.exe`, `"git"`, `/usr/bin/git`, `git --no-pager` e outras opções globais, olha o repositório de cada trecho de comandos encadeados e bloqueia quando não consegue conferir (fail-closed). Um agente headless não consegue mais gravar `spec_aprovada: true`.
 - **Permissões (SEC-06):** `.work-state/`, worktrees e cópias de `.env` são criados só para o dono em Linux e macOS.
+- **Caminhos com link ou nome curto:** quando o projeto era acessado por um link simbólico, uma junction ou um nome curto do Windows, os eventos perdiam o repositório e um agente headless conseguia gravar `spec_aprovada: true`. Os caminhos agora são comparados na forma canônica.
 
 ### Adicionado
 - `SECURITY.md`, `.gitignore` e CI no GitHub Actions (`node --test` em Linux, macOS e Windows, Node 22 e 24).

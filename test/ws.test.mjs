@@ -30,6 +30,9 @@ function git(args, cwd) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 }
 
+// Canonical temp dir: os.tmpdir() is a symlink on macOS and may be an 8.3 short name on Windows.
+const realTmp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+
 function makeRepo(dir, { branch, remote } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   git(['init', '-q', '-b', 'main'], dir);
@@ -78,7 +81,7 @@ describe('modo repositório', () => {
   const events = () => readEvents(path.join(repo, '.work-state'));
 
   beforeEach(() => {
-    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-test-'));
+    repo = realTmp('ws-test-');
     git(['init', '-q'], repo);
     assert.equal(ws(['init'], { cwd: repo }).status, 0);
   });
@@ -127,7 +130,7 @@ describe('modo repositório', () => {
   });
 
   test('não deve gravar o remote com credenciais no config.json', () => {
-    const outro = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-test-'));
+    const outro = realTmp('ws-test-');
     try {
       makeRepo(outro, { remote: 'https://usuario:segredo@example.com/org/app.git' });
       assert.equal(ws(['init'], { cwd: outro }).status, 0);
@@ -146,7 +149,7 @@ describe('modo projeto (pasta com vários repositórios)', () => {
   let state;
 
   beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-proj-'));
+    tmp = realTmp('ws-proj-');
     proj = path.join(tmp, 'projeto');
     makeRepo(path.join(proj, 'backend'), { branch: 'feat/1234-filtro', remote: 'https://usuario:segredo@example.com/org/backend.git' });
     makeRepo(path.join(proj, 'frontend'), { remote: 'git@example.com:org/frontend.git' });
@@ -246,6 +249,14 @@ describe('modo projeto (pasta com vários repositórios)', () => {
     assert.match(readEvents(state)[0], /task=77 .*evento=commit repo=frontend$/);
   });
 
+  test('hook deve atribuir o repositório quando o projeto é acessado por um link', () => {
+    init();
+    const link = path.join(tmp, 'atalho');
+    fs.symlinkSync(proj, link, 'junction'); // 'junction' needs no privilege on Windows and is ignored elsewhere
+    ws(['hook'], { cwd: link, input: { cwd: link, ...bashOk('cd backend && npm test') } });
+    assert.match(readEvents(state)[0], /task=1234 .*evento=teste resultado=ok repo=backend$/);
+  });
+
   test('hook na raiz do projeto deve deduzir a task da única branch que tem arquivo de task', () => {
     init();
     git(['checkout', '-q', '-b', 'feat/999-sem-arquivo'], path.join(proj, 'frontend'));
@@ -307,7 +318,7 @@ describe('worktrees por task (dispatch)', () => {
   const branchOf = (dir) => git(['branch', '--show-current'], dir);
 
   beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-wt-'));
+    tmp = realTmp('ws-wt-');
     proj = path.join(tmp, 'projeto');
     const backend = path.join(proj, 'backend');
     makeRepo(backend);

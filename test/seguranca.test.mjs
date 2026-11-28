@@ -39,7 +39,7 @@ function write(file, content = '') {
 const pre = (cwd, command) => ({ cwd, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
 
 let tmp;
-beforeEach(() => { tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ws-sec-'))); });
+beforeEach(() => { tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ws-sec-'))); });
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 // ---------- SEC-01: dashboard ----------
@@ -103,7 +103,12 @@ describe('SEC-02 servidor do painel', () => {
     srv = spawn(process.execPath, [WS, 'serve', String(port)], { cwd: repo, env: BASE_ENV });
     await new Promise((ok) => srv.stdout.once('data', ok));
   });
-  afterEach(() => srv.kill());
+  // Wait for the exit: on Windows the folder stays locked while the server is still running.
+  afterEach(async () => {
+    const saiu = new Promise((ok) => srv.once('exit', ok));
+    srv.kill();
+    await saiu;
+  });
 
   test('deve servir o painel e o index.json para 127.0.0.1 e localhost', async () => {
     assert.equal((await request(port)).status, 200);
@@ -235,6 +240,14 @@ describe('SEC-05 trava de push', () => {
     assert.equal(ws(['guard'], { cwd: proj, input: edit }).status, 0, 'sessão interativa continua podendo');
     const writeAll = { ...edit, tool_name: 'Write', tool_input: { file_path: file, content: '---\nid: 5555\nspec_aprovada: true\n---\n' } };
     assert.equal(ws(['guard'], { cwd: proj, input: writeAll, env: { WS_AGENT: 'wt-5555' } }).status, 2);
+  });
+
+  test('não deve deixar aprovar a spec por um caminho com link', () => {
+    const link = path.join(tmp, 'atalho');
+    fs.symlinkSync(proj, link, 'junction');
+    const file = path.join(link, '.work-state', 'tasks', '5555.md');
+    const edit = { cwd: proj, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: file, old_string: 'gate: parcial', new_string: 'spec_aprovada: true' } };
+    assert.equal(ws(['guard'], { cwd: proj, input: edit, env: { WS_AGENT: 'wt-5555' } }).status, 2);
   });
 
   test('hooks.json deve mandar edições de arquivo para o guard', () => {
