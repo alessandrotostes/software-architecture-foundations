@@ -53,7 +53,19 @@ AGENTS.md                         ← lean version of the architecture skill for
 ```
 
 To try a local copy, replace the first command with `/plugin marketplace add <folder-path>`.
+To try a branch, use
+`/plugin marketplace add https://github.com/alessandrotostes/software-architecture-foundations.git#<branch>`.
 Requires Node.js (for `kit/ws.mjs`) and git.
+
+**Claude Code inside a sandbox** (ai-jail, bubblewrap, a container) that only exposes the folder the
+session was opened in plus `~/.claude`:
+- Install from a git marketplace (GitHub or URL), not from a local folder. From git, the plugin is
+  copied into `~/.claude/plugins`, which the sandbox exposes; from a local folder it is read in place,
+  the sandbox hides that folder, and `/plugin` shows "couldn't load".
+- Open the session at the project root (in project mode, the folder that holds the repositories) so
+  `.work-state/` and every repository are visible.
+- The hooks run `node`, so it must live on a path the sandbox exposes (e.g. `/usr/bin`). A Node
+  installed only under your home (nvm) is hidden and the hooks, including the push block, do not run.
 
 ### Other agents: the architecture skill only
 
@@ -94,12 +106,12 @@ e.g. `/software-architecture-foundations:spec`.
 
 | Command | What it does |
 |---|---|
-| `/sync` | Updates the current repository's state from tasks (Azure DevOps via MCP), PRs and CI |
+| `/sync` | Fetches the available Azure DevOps tasks (yours and unassigned, in the system's area), asks which ones to work on, and updates PRs and CI for the ones already on the dashboard |
 | `/painel` | Runs sync and opens the repository's self-refreshing dashboard |
 | `/spec <id>` | Writes the spec with design, testable acceptance criteria and plan; stops for your approval (`/spec aprovar <id>`) |
 | `/implement <id>` | Implements the approved spec in small steps, test-first on logic, then runs the gate |
 | `/gate <id>` | Checks each criterion against evidence and reviews the diff with the architecture checklist, in an isolated context; fixes nothing |
-| `/dispatch <id> <id>` | Starts one headless agent per task, each in its own worktree, all on the same dashboard |
+| `/dispatch <id> <id>` | Starts one headless agent per task, each in its own worktrees (one per repository the task touches, inside the folder), all on the same dashboard; up to `max_agentes` (default 2) |
 
 State lives in `<repository>/.work-state/`, excluded from git only locally
 (`.git/info/exclude`). Agents stop and ask when requirements are ambiguous, a solution would
@@ -108,6 +120,14 @@ different fixes, or a contract change, migration, new dependency or out-of-scope
 up. The hooks do nothing in repositories without `.work-state/`; elsewhere they log events to
 the dashboard and block `git push` while the current branch's task gate has not passed
 (set `WS_ALLOW_PUSH=1` to allow once).
+
+**Project mode.** If you open Claude Code in a folder that is not a git repository but contains
+repositories (for example `my-app/` with `backend/`, `frontend/` and a context repository), state
+lives in `my-app/.work-state/`: one dashboard for the whole project, and a task can touch more
+than one repository, with the same branch and one PR in each. Context (CLAUDE.md, ADRs, rules) is
+read from every repository, including the context one. The hooks understand
+`cd backend && npm test` and `git -C frontend push`. `/dispatch` creates, for each task, a worktree in
+every repository it touches, under `my-app/.worktrees/<id>/`.
 
 ## License
 Original summary and synthesis, licensed under [CC BY 4.0](LICENSE).

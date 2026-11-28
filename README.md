@@ -49,7 +49,19 @@ AGENTS.md                         ← versão enxuta da skill de arquitetura par
 ```
 
 Para testar a partir de uma cópia local, troque o primeiro comando por
-`/plugin marketplace add <caminho-da-pasta>`. Requer Node.js (para o `kit/ws.mjs`) e git.
+`/plugin marketplace add <caminho-da-pasta>`. Para testar uma branch, use
+`/plugin marketplace add https://github.com/alessandrotostes/software-architecture-foundations.git#<branch>`.
+Requer Node.js (para o `kit/ws.mjs`) e git.
+
+**Claude Code dentro de sandbox** (ai-jail, bubblewrap, contêiner) que só expõe a pasta onde a
+sessão foi aberta e o `~/.claude`:
+- Instale de um marketplace git (GitHub ou URL), não de uma pasta local. Do git, o plugin é copiado
+  para `~/.claude/plugins`, que o sandbox expõe; de uma pasta local, ele é lido da própria pasta, que
+  o sandbox esconde, e o `/plugin` mostra "couldn't load".
+- Abra a sessão na raiz do projeto (no modo projeto, a pasta que contém os repositórios), para que o
+  `.work-state/` e todos os repositórios fiquem visíveis.
+- Os hooks rodam `node`: ele precisa estar num caminho que o sandbox expõe (por exemplo `/usr/bin`).
+  Um Node instalado só na home (nvm) fica escondido e os hooks, inclusive o bloqueio de push, não rodam.
 
 ### Outros agentes: só a skill de arquitetura
 
@@ -97,19 +109,28 @@ completo, por exemplo `/software-architecture-foundations:spec`.
 
 | Comando | O que faz |
 |---|---|
-| `/sync` | Atualiza o estado do repositório atual com as tasks (Azure DevOps via MCP), PRs e CI |
+| `/sync` | Busca as tasks disponíveis no Azure DevOps (suas e sem responsável, na área do sistema), pergunta quais vão ser trabalhadas e atualiza PRs e CI das que já estão no painel |
 | `/painel` | Roda o sync e abre o painel do repositório, que se atualiza sozinho |
 | `/spec <id>` | Escreve a spec com desenho, critérios de aceite testáveis e plano; para e espera você aprovar (`/spec aprovar <id>`) |
 | `/implement <id>` | Implementa a spec aprovada em passos pequenos, test-first na lógica, e roda o gate |
 | `/gate <id>` | Confere cada critério com evidência e revisa o diff com o checklist de arquitetura, em contexto isolado; não corrige nada |
-| `/dispatch <id> <id>` | Dispara um agente headless por task, cada um no seu worktree, todos no mesmo painel |
+| `/dispatch <id> <id>` | Dispara um agente headless por task, cada um nos seus worktrees (um por repositório que a task toca, dentro da pasta), todos no mesmo painel; até `max_agentes` (padrão 2) |
 
-Fluxo do dia: `/painel` de manhã → `/spec` → você aprova → `/dispatch` → os agentes rodam
-`/implement` e `/gate` → você revisa e faz o merge.
+Fluxo do dia: `/sync` para escolher as tasks → `/spec` de cada uma → você aprova → `/dispatch`
+das aprovadas (em paralelo) → os agentes rodam `/implement` e `/gate` → `/painel` para acompanhar
+→ você revisa e faz o merge.
 
 **Onde fica o estado.** Em `<repositório>/.work-state/`, excluído do git só localmente
 (`.git/info/exclude`), então nada pessoal vai para o repositório do time. Os worktrees gravam
 no `.work-state/` do repositório principal. Formato em [`kit/formato.md`](kit/formato.md).
+
+**Modo projeto.** Se você abre o Claude Code numa pasta que não é repositório git, mas que tem
+repositórios dentro (por exemplo `minha-app/` com `backend/`, `frontend/` e um repositório de
+contexto), o estado fica em `minha-app/.work-state/`: um painel para o projeto todo, e uma task
+pode tocar mais de um repositório, com a mesma branch e um PR em cada. O contexto (CLAUDE.md,
+ADRs, regras) é lido de todos os repositórios, inclusive o de contexto. Os hooks entendem
+`cd backend && npm test` e `git -C frontend push`. O `/dispatch` cria, para cada task, um worktree
+em cada repositório que ela toca, em `minha-app/.worktrees/<id>/`.
 
 **O agente para e pergunta** quando o requisito é ambíguo, a solução contraria um ADR, o
 contexto não cobre o caso ou pede estrutura nova, um erro se repete após duas correções
