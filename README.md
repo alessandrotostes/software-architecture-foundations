@@ -150,7 +150,7 @@ Regras do projeto vencem as da skill. Coloque-as onde o projeto já guarda conte
 gate. Sem fluxo, acrescente ao fim do `SKILL.md` uma seção **"Convenções do projeto"**.
 
 ## Licença
-Texto original de resumo e síntese, licenciado sob [CC BY 4.0](LICENSE).
+Texto original de resumo e síntese, licenciado sob [CC BY 4.0](LICENSE). Autoria, forma de atribuição e escopo da licença em [NOTICE.md](NOTICE.md).
 Os livros citados pertencem aos seus autores e editoras; este material não reproduz trechos
 extensos das obras — as descrições foram escritas com palavras próprias, com citações curtas
 e atribuídas.
