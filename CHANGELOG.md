@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.1 — 2026-11-28
+
+### Adicionado
+- `NOTICE.md`: aviso de copyright, forma de atribuição sugerida e escopo da licença (os livros resumidos pertencem aos autores e editoras). O `LICENSE` continua com o texto oficial completo da CC BY 4.0, para o GitHub reconhecer a licença.
+
 ## 2.2.0 — 2026-11-27
 
 ### Alterado

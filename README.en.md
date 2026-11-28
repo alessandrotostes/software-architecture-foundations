@@ -130,6 +130,6 @@ read from every repository, including the context one. The hooks understand
 every repository it touches, under `my-app/.worktrees/<id>/`.
 
 ## License
-Original summary and synthesis, licensed under [CC BY 4.0](LICENSE).
+Original summary and synthesis, licensed under [CC BY 4.0](LICENSE). Copyright, suggested attribution and license scope are in [NOTICE.md](NOTICE.md).
 The referenced books belong to their authors and publishers; this material does not reproduce
 extended passages — descriptions are written in original wording, with short attributed quotes.
