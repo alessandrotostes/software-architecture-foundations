@@ -1,6 +1,6 @@
-// Testes do kit/ws.mjs pela interface pública: os comandos recebem o mesmo stdin e cwd que o
-// Claude Code passa e gravam (ou não) no .work-state/.
-// Rodar: node --test
+// Tests for kit/ws.mjs through its public interface: commands get the same stdin and cwd that
+// Claude Code passes, and write (or not) to .work-state/.
+// Run: node --test
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WS = path.join(ROOT, 'kit', 'ws.mjs');
 
-// Sem WS_TASK/WS_AGENT/WORK_STATE_DIR herdados do ambiente de quem roda os testes.
+// No WS_TASK/WS_AGENT/WORK_STATE_DIR inherited from the environment running the tests.
 const BASE_ENV = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !['WS_TASK', 'WS_AGENT', 'WORK_STATE_DIR', 'WS_ALLOW_PUSH'].includes(k)),
 );
@@ -49,8 +49,8 @@ function readEvents(stateDir) {
   return fs.readFileSync(path.join(stateDir, 'events.log'), 'utf8').split('\n').filter(Boolean);
 }
 
-// Formatos capturados do Claude Code: comando com saída 0 dispara PostToolUse sem exitCode;
-// saída diferente de zero dispara PostToolUseFailure com `error: "Exit code N"`.
+// Formats captured from Claude Code: a command exiting 0 fires PostToolUse without exitCode;
+// a non-zero exit fires PostToolUseFailure with `error: "Exit code N"`.
 const bashOk = (command) => ({
   hook_event_name: 'PostToolUse',
   tool_name: 'Bash',
@@ -232,7 +232,7 @@ describe('modo projeto (pasta com vários repositórios)', () => {
   });
 
   test('hook deve achar o repositório quando o Claude Code já aplicou o cd ao cwd da sessão', () => {
-    // depois de um comando que deu certo, o cwd do PostToolUse já é o destino do cd
+    // after a successful command, the PostToolUse cwd is already the cd target
     init();
     const backend = path.join(proj, 'backend');
     ws(['hook'], { cwd: backend, input: { cwd: backend, ...bashOk('cd backend && npm test') } });
@@ -348,7 +348,7 @@ describe('worktrees por task (dispatch)', () => {
 
   test('worktree add deve impedir que o .env copiado entre num commit quando a branch não o ignora', () => {
     const backend = path.join(proj, 'backend');
-    git(['branch', 'feat/557-antiga', 'HEAD~1'], backend); // branch de antes do .gitignore
+    git(['branch', 'feat/557-antiga', 'HEAD~1'], backend); // branch from before the .gitignore
     write(path.join(state, 'tasks', '557.md'), taskComRepos(557, ['backend'], 'feat/557-antiga'));
     assert.equal(add('557').status, 0);
     const wt = path.join(proj, '.worktrees', '557', 'backend');

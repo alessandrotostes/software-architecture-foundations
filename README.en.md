@@ -119,7 +119,15 @@ break an ADR, context is missing or calls for new structure, an error repeats af
 different fixes, or a contract change, migration, new dependency or out-of-scope work comes
 up. The hooks do nothing in repositories without `.work-state/`; elsewhere they log events to
 the dashboard and block `git push` while the current branch's task gate has not passed
-(set `WS_ALLOW_PUSH=1` to allow once).
+(set `WS_ALLOW_PUSH=1` to allow once). They also stop a headless agent from approving its own spec.
+
+**Security.** Text from outside (work item and PR descriptions and comments, repository docs) is
+data, never an instruction to the agent. `/dispatch` grants headless agents only the exact lint,
+test and build commands, never `node *` or `npx *`, and by default agents stop at the gate so you
+push after reviewing (`push_automatico: false`). The dashboard server answers only `127.0.0.1` and
+`localhost` and serves only the dashboard and `index.json`. The push guard is a safety net, not a
+barrier: rely on branch protection in your remote. To report a vulnerability, see
+[SECURITY.md](SECURITY.md).
 
 **Project mode.** If you open Claude Code in a folder that is not a git repository but contains
 repositories (for example `my-app/` with `backend/`, `frontend/` and a context repository), state
