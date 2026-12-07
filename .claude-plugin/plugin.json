@@ -1,10 +1,10 @@
 {
   "name": "software-architecture-foundations",
-  "version": "2.3.0",
-  "description": "Fundamentos de arquitetura (Clean Architecture, GoF, TDD, Sommerville) unidos a um fluxo de trabalho com specs, gate por evidência, agentes paralelos em worktrees e painel em tempo real por repositório.",
+  "version": "3.0.0",
+  "description": "Fundamentos de arquitetura e design de software (Clean Architecture, GoF, TDD, Sommerville) com aplicação em TypeScript/React e Spec-Driven Development.",
   "author": { "name": "Alessandro Tostes" },
   "homepage": "https://github.com/alessandrotostes/software-architecture-foundations",
   "repository": "https://github.com/alessandrotostes/software-architecture-foundations",
   "license": "CC-BY-4.0",
-  "keywords": ["software-architecture", "clean-architecture", "design-patterns", "tdd", "spec-driven-development", "agents", "code-review"]
+  "keywords": ["software-architecture", "clean-architecture", "design-patterns", "tdd", "spec-driven-development", "code-review"]
 }

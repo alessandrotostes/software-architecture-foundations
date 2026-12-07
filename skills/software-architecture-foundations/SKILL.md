@@ -4,7 +4,7 @@ description: Fundamentos de arquitetura e design de software destilados de Clean
 license: CC-BY-4.0
 metadata:
   author: Alessandro Tostes
-  version: "2.3.0"
+  version: "3.0.0"
 ---
 
 # Fundamentos de Arquitetura de Software

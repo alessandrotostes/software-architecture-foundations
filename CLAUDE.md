@@ -2,27 +2,19 @@
 
 ## Comments are always in English
 
-Every code comment in this repository is written in **English**, always, with no exceptions:
-
-- `//`, `/* */` and `#` comments in source files (`.mjs`, `.js`, `.ts`, `.html` scripts, `.css`, `.yml`, shell);
-- `<!-- -->` comments in HTML;
-- comments inside code examples in Markdown files (for example the `# ...` notes in `kit/formato.md`).
-
-This applies to new code and to every line you touch. When you edit a file that still has a
+Every code comment in this repository is written in **English**, always, with no exceptions,
+including comments inside code examples in Markdown files (for example in
+`skills/software-architecture-foundations/references/*.md`). When you edit a file that still has a
 comment in another language, translate it in the same change.
 
-What stays in Brazilian Portuguese: the prose of the docs and skills (`README.md`, `SKILL.md`,
-`kit/*.md`), messages shown to the user, test names, and data values such as task phases
-(`implementando`, `aguardando-decisao`) and config keys (`push_automatico`).
-
-`test/convencoes.test.mjs` fails the build when a comment in a source file contains Portuguese
-accented characters.
+What stays in Brazilian Portuguese: the prose of the docs and the skill (`README.md`, `SKILL.md`,
+`references/`), identifiers and values used in examples.
 
 ## Other rules
 
 - Changes reach `main` only through a pull request; `main` is protected.
-- Run `node --test` before opening a pull request. CI runs it on Linux, macOS and Windows.
-- New behavior in `kit/ws.mjs` gets a test first.
+- This repository is the architecture skill only. The spec, gate and agents workflow lives in its
+  own repository (`spec-gate-agents`); nothing here may depend on it.
 - Bump the version in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and the
   `metadata.version` of `skills/software-architecture-foundations/SKILL.md` together, with a
   `CHANGELOG.md` entry.
