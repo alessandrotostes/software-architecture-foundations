@@ -5,8 +5,8 @@
     {
       "name": "software-architecture-foundations",
       "source": "./",
-      "description": "Arquitetura de software + fluxo de specs, gate e agentes com painel por repositório.",
-      "version": "2.3.0"
+      "description": "Fundamentos de arquitetura de software: Clean Architecture, GoF, TDD e Sommerville.",
+      "version": "3.0.0"
     }
   ]
 }

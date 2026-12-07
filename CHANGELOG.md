@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.0 — 2026-12-07
+
+### Removido
+- O fluxo de trabalho com agentes (`/spec`, `/implement`, `/gate`, `/dispatch`, `/sync`, `/painel`),
+  o `kit/`, os hooks e os testes saíram deste pacote e passaram para um repositório próprio.
+  O plugin volta a ser só a skill de arquitetura: não instala hooks, não dispara agentes e não
+  roda nada sozinho.
+- `SECURITY.md` e o CI, que cobriam o código do fluxo.
+
+### Como atualizar
+- Quem usava só a skill: nada muda.
+- Quem usava os comandos do fluxo: eles somem ao atualizar o plugin para a 3.0.0.
+
 ## 2.3.0 — 2026-11-28
 
 ### Segurança
